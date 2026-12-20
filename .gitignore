@@ -1,0 +1,8 @@
+# секреты и рабочие данные бота
+.env
+*.token
+bot/state.json
+bot/media/
+state.json
+media/
+__pycache__/

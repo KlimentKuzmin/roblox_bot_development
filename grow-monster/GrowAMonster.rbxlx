@@ -1,0 +1,2236 @@
+<roblox version="4">
+  <Item class="Lighting" referent="0">
+    <Properties>
+      <string name="Name">Lighting</string>
+      <float name="Brightness">2</float>
+      <float name="ClockTime">14</float>
+    </Properties>
+  </Item>
+  <Item class="ReplicatedStorage" referent="1">
+    <Properties>
+      <string name="Name">ReplicatedStorage</string>
+    </Properties>
+    <Item class="Folder" referent="2">
+      <Properties>
+        <string name="Name">Shared</string>
+      </Properties>
+      <Item class="ModuleScript" referent="3">
+        <Properties>
+          <string name="Name">Config</string>
+          <string name="Source"><![CDATA[-- Все настройки игры в одном месте.
+-- Меняй цифры здесь, чтобы сделать игру легче или сложнее.
+
+local Config = {}
+
+-- Стартовые значения для нового игрока
+Config.StartCoins = 0
+Config.StartSize = 1
+
+-- Грядки
+Config.BedsPerPlot = 8
+
+-- Семена: чем дальше, тем дольше растёт и тем сытнее еда
+Config.Seeds = {
+	{ name = "Морковка",      growTime = 15,  food = 1,   cost = 0,     color = Color3.fromRGB(255, 140, 0) },
+	{ name = "Яблоко",        growTime = 40,  food = 5,   cost = 150,   color = Color3.fromRGB(220, 30, 30) },
+	{ name = "Арбуз",         growTime = 90,  food = 20,  cost = 1500,  color = Color3.fromRGB(40, 180, 60) },
+	{ name = "Драконий фрукт", growTime = 180, food = 80,  cost = 15000, color = Color3.fromRGB(255, 50, 180) },
+	{ name = "Звёздная ягода", growTime = 300, food = 300, cost = 120000, color = Color3.fromRGB(120, 200, 255) },
+}
+
+-- Виды монстров. mult = во сколько раз быстрее растёт и больше приносит монет
+Config.Species = {
+	{ id = "Blob",   name = "Слизень",  color = Color3.fromRGB(120, 220, 90),  mult = 1 },
+	{ id = "Fluffy", name = "Пушистик", color = Color3.fromRGB(255, 180, 220), mult = 1.5 },
+	{ id = "Rocky",  name = "Каменюка", color = Color3.fromRGB(140, 130, 120), mult = 2.5 },
+	{ id = "Ghost",  name = "Призрак",  color = Color3.fromRGB(230, 230, 255), mult = 4 },
+	{ id = "Dragon", name = "Дракон",   color = Color3.fromRGB(200, 40, 40),   mult = 8 },
+	{ id = "Cosmo",  name = "Космозавр", color = Color3.fromRGB(60, 30, 140),  mult = 20 },
+}
+
+-- Яйца: цена и шансы видов (числа = вес, не обязательно сумма 100)
+Config.Eggs = {
+	{ id = "Basic",  name = "Обычное яйцо",     cost = 100,    color = Color3.fromRGB(240, 230, 200),
+		chances = { Blob = 60, Fluffy = 35, Rocky = 5 } },
+	{ id = "Rare",   name = "Редкое яйцо",      cost = 2500,   color = Color3.fromRGB(80, 160, 255),
+		chances = { Fluffy = 40, Rocky = 45, Ghost = 14, Dragon = 1 } },
+	{ id = "Legend", name = "Легендарное яйцо", cost = 50000,  color = Color3.fromRGB(255, 200, 40),
+		chances = { Ghost = 55, Dragon = 40, Cosmo = 5 } },
+}
+
+-- Мутации: шанс "1 из N", множитель силы
+-- Проверяются сверху вниз, первая выпавшая побеждает
+Config.Mutations = {
+	{ id = "Cosmic",  name = "КОСМИЧЕСКИЙ", oneIn = 10000, mult = 100 },
+	{ id = "Rainbow", name = "Радужный",    oneIn = 500,   mult = 15 },
+	{ id = "Golden",  name = "Золотой",     oneIn = 100,   mult = 6 },
+	{ id = "Fire",    name = "Огненный",    oneIn = 20,    mult = 2.5 },
+}
+
+-- Доход: монет в секунду = (Base + размер * PerSize) * множители
+Config.IncomeBase = 1
+Config.IncomePerSize = 0.5
+
+-- Офлайн-доход: сколько максимум секунд считается, и какая доля дохода
+Config.OfflineMaxSeconds = 2 * 60 * 60
+Config.OfflineRate = 0.5
+
+-- Ежедневная награда
+Config.DailyCooldown = 20 * 60 * 60
+Config.DailyRewardPerSize = 20
+Config.DailyRewardMin = 200
+
+-- Внешний вид: во сколько раз увеличивается модель монстра
+function Config.VisualScale(size: number): number
+	return math.clamp(1 + math.sqrt(size) * 0.25, 1, 40)
+end
+
+function Config.GetSeed(level: number)
+	return Config.Seeds[math.clamp(level, 1, #Config.Seeds)]
+end
+
+function Config.GetSpecies(id: string)
+	for _, s in Config.Species do
+		if s.id == id then
+			return s
+		end
+	end
+	return Config.Species[1]
+end
+
+function Config.GetMutation(id: string?)
+	if not id then
+		return nil
+	end
+	for _, m in Config.Mutations do
+		if m.id == id then
+			return m
+		end
+	end
+	return nil
+end
+
+function Config.GetEgg(id: string)
+	for _, e in Config.Eggs do
+		if e.id == id then
+			return e
+		end
+	end
+	return nil
+end
+
+function Config.TotalMult(speciesId: string, mutationId: string?): number
+	local mult = Config.GetSpecies(speciesId).mult
+	local mut = Config.GetMutation(mutationId)
+	if mut then
+		mult *= mut.mult
+	end
+	return mult
+end
+
+function Config.Income(size: number, speciesId: string, mutationId: string?): number
+	return math.floor((Config.IncomeBase + size * Config.IncomePerSize) * Config.TotalMult(speciesId, mutationId))
+end
+
+-- Красивая запись больших чисел: 1500 -> 1.5K
+function Config.Short(n: number): string
+	local suffixes = { "", "K", "M", "B", "T", "Qa" }
+	local i = 1
+	while math.abs(n) >= 1000 and i < #suffixes do
+		n /= 1000
+		i += 1
+	end
+	if i == 1 then
+		return tostring(math.floor(n))
+	end
+	return string.format("%.1f%s", n, suffixes[i])
+end
+
+return Config
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="ServerScriptService" referent="4">
+    <Properties>
+      <string name="Name">ServerScriptService</string>
+    </Properties>
+    <Item class="Folder" referent="5">
+      <Properties>
+        <string name="Name">Server</string>
+      </Properties>
+      <Item class="Script" referent="6">
+        <Properties>
+          <string name="Name">Main</string>
+          <token name="RunContext">0</token>
+          <string name="Source"><![CDATA[-- Главный серверный скрипт игры «Вырасти монстра».
+-- Здесь: сохранение, участки, грядки, кормление, яйца, мутации, доход.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DataStoreService = game:GetService("DataStoreService")
+local RunService = game:GetService("RunService")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local World = require(script.Parent:WaitForChild("World"))
+local MonsterBuilder = require(script.Parent:WaitForChild("MonsterBuilder"))
+local Plants = require(script.Parent:WaitForChild("Plants"))
+
+-- Сетевые события для интерфейса
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+remotes.Parent = ReplicatedStorage
+local notifyEvent = Instance.new("RemoteEvent")
+notifyEvent.Name = "Notify"
+notifyEvent.Parent = remotes
+local hatchEvent = Instance.new("RemoteEvent")
+hatchEvent.Name = "Hatch"
+hatchEvent.Parent = remotes
+local goHomeEvent = Instance.new("RemoteEvent")
+goHomeEvent.Name = "GoHome"
+goHomeEvent.Parent = remotes
+local popEvent = Instance.new("RemoteEvent")
+popEvent.Name = "Pop"
+popEvent.Parent = remotes
+
+-- Сохранение
+local store = nil
+local ok, err = pcall(function()
+	store = DataStoreService:GetDataStore("GrowAMonster_v1")
+end)
+if not ok then
+	warn("Сохранение выключено: " .. tostring(err))
+end
+
+-- Карта
+World.SetupLighting()
+local map = World.BuildGround()
+local shop = World.BuildShop(map)
+local plots = {}
+for i = 1, World.PlotCount do
+	plots[i] = World.BuildPlot(map, i)
+end
+
+local profiles: { [Player]: any } = {}
+local playerPlot: { [Player]: any } = {}
+local monsters: { [Player]: Model } = {}
+
+local function notify(player: Player, text: string, color: Color3?)
+	notifyEvent:FireClient(player, text, color)
+end
+
+local function notifyAll(text: string, color: Color3?)
+	notifyEvent:FireAllClients(text, color)
+end
+
+local function newProfile()
+	local beds = {}
+	local now = os.time()
+	for i = 1, Config.BedsPerPlot do
+		beds[i] = { t = now - Config.Seeds[1].growTime, s = 1 } -- первая морковка сразу готова
+	end
+	return {
+		coins = Config.StartCoins,
+		size = Config.StartSize,
+		food = 0,
+		species = "Blob",
+		mutation = nil,
+		seedLevel = 1,
+		beds = beds,
+		lastDaily = 0,
+		lastSeen = 0,
+		hatches = 0,
+	}
+end
+
+local function monsterTitle(data): string
+	local species = Config.GetSpecies(data.species)
+	local mut = Config.GetMutation(data.mutation)
+	if mut then
+		return mut.name .. " " .. species.name
+	end
+	return species.name
+end
+
+-- Обновить числа, которые видит интерфейс и таблица лидеров
+local function syncStats(player: Player)
+	local data = profiles[player]
+	if not data then
+		return
+	end
+	player:SetAttribute("Coins", data.coins)
+	player:SetAttribute("Food", data.food)
+	player:SetAttribute("Size", data.size)
+	player:SetAttribute("Income", Config.Income(data.size, data.species, data.mutation))
+	player:SetAttribute("MonsterName", monsterTitle(data))
+	player:SetAttribute("SeedLevel", data.seedLevel)
+	local ls = player:FindFirstChild("leaderstats")
+	if ls then
+		(ls :: any)["💰 Монеты"].Value = data.coins;
+		(ls :: any)["📏 Размер"].Value = math.floor(data.size)
+	end
+end
+
+-- Поставить (или перестроить) монстра на участке
+local function placeMonster(player: Player)
+	local data = profiles[player]
+	local plot = playerPlot[player]
+	if not data or not plot then
+		return
+	end
+	if monsters[player] then
+		monsters[player]:Destroy()
+	end
+	local model = MonsterBuilder.Build(data.species, data.mutation)
+	local scale = Config.VisualScale(data.size)
+	model:ScaleTo(scale)
+	model:PivotTo(plot.monsterSpot)
+	-- Не даём монстру проваливаться в землю: низ модели ставим на участок
+	local cf, extents = model:GetBoundingBox()
+	local bottom = cf.Position.Y - extents.Y / 2
+	model:PivotTo(model:GetPivot() + Vector3.new(0, plot.monsterSpot.Position.Y - bottom, 0))
+	model.Name = player.Name .. "_Monster"
+
+	model:SetAttribute("BaseCFrame", model:GetPivot())
+	model:SetAttribute("Scale", scale)
+
+	local body = model.PrimaryPart :: BasePart
+	local bb = World.Billboard(body, "", 0, Color3.fromRGB(255, 255, 200))
+	bb.Name = "Title"
+	bb.StudsOffsetWorldSpace = Vector3.new(0, extents.Y / 2 + 2, 0)
+	bb.MaxDistance = 400
+	bb.Size = UDim2.fromScale(9 + scale * 1.5, 2.6 + scale * 0.4);
+	(bb:FindFirstChild("Label") :: TextLabel).Text = string.format(
+		"%s\n📏 %s",
+		monsterTitle(data),
+		Config.Short(data.size)
+	)
+
+	model.Parent = plot.model
+	monsters[player] = model
+end
+
+-- Грядки ------------------------------------------------------------
+
+local function updateBeds(player: Player)
+	local data = profiles[player]
+	local plot = playerPlot[player]
+	if not data or not plot then
+		return
+	end
+	local now = os.time()
+	for i, bedInfo in plot.beds do
+		local state = data.beds[i]
+		local seed = Config.GetSeed(state.s)
+		local progress = math.clamp((now - state.t) / seed.growTime, 0, 1)
+		local stage = progress >= 1 and 3 or math.floor(progress * 3)
+		if stage ~= bedInfo.stage or state.s ~= bedInfo.level then
+			bedInfo.stage = stage
+			bedInfo.level = state.s
+			Plants.Fill(bedInfo.plants, bedInfo.bed.CFrame, state.s, stage)
+		end
+		if progress >= 1 then
+			bedInfo.prompt.ActionText = "Собрать"
+			bedInfo.prompt.ObjectText = seed.name .. " (+" .. seed.food .. " еды)"
+		else
+			local left = math.ceil(seed.growTime - (now - state.t))
+			bedInfo.prompt.ActionText = "Растёт..."
+			bedInfo.prompt.ObjectText = seed.name .. ": " .. left .. " сек"
+		end
+	end
+end
+
+-- Еда в кормушке: чем больше еды, тем больше горка
+local function updateFoodPile(player: Player)
+	local data = profiles[player]
+	local plot = playerPlot[player]
+	if not data or not plot then
+		return
+	end
+	local want = math.clamp(math.ceil(data.food / 3), 0, 12)
+	local pile = plot.foodPile :: Folder
+	if #pile:GetChildren() == want then
+		return
+	end
+	pile:ClearAllChildren()
+	local seed = Config.GetSeed(data.seedLevel)
+	local r = Random.new(7)
+	for k = 1, want do
+		local ball = World.Part({
+			Name = "Food",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(1.1, 1.1, 1.1),
+			CFrame = plot.trough.CFrame * CFrame.new(r:NextNumber(-3.5, 3.5), 0.8 + (k // 6) * 0.5, r:NextNumber(-1, 1)),
+			Color = seed.color,
+			CanCollide = false,
+			Parent = pile,
+		})
+		ball.CastShadow = false
+	end
+end
+
+local function resetPlot(plot)
+	(plot.sign:FindFirstChild("Label") :: TextLabel).Text = "Свободный участок"
+	for _, bedInfo in plot.beds do
+		bedInfo.plants:ClearAllChildren()
+		bedInfo.stage = -1
+		bedInfo.level = 0
+		bedInfo.prompt.ActionText = "Растёт..."
+		bedInfo.prompt.ObjectText = "Грядка"
+	end
+	plot.foodPile:ClearAllChildren()
+end
+
+for _, plot in plots do
+	for i, bedInfo in plot.beds do
+		bedInfo.prompt.Triggered:Connect(function(player)
+			if plot.owner ~= player then
+				notify(player, "Это чужая грядка!")
+				return
+			end
+			local data = profiles[player]
+			local state = data.beds[i]
+			local seed = Config.GetSeed(state.s)
+			if os.time() - state.t < seed.growTime then
+				notify(player, "Ещё не созрело ⏳")
+				return
+			end
+			data.food += seed.food
+			data.beds[i] = { t = os.time(), s = data.seedLevel }
+			popEvent:FireClient(player, bedInfo.bed.Position + Vector3.new(0, 3, 0), "+" .. seed.food .. " 🥕", seed.color)
+			syncStats(player)
+			updateBeds(player)
+			updateFoodPile(player)
+		end)
+	end
+
+	plot.feedPrompt.Triggered:Connect(function(player)
+		if plot.owner ~= player then
+			notify(player, "Это чужой монстр!")
+			return
+		end
+		local data = profiles[player]
+		if data.food <= 0 then
+			notify(player, "Нет еды. Собери урожай на грядках! 🌱")
+			return
+		end
+		local mult = Config.TotalMult(data.species, data.mutation)
+		local growth = data.food * mult
+		data.size += growth
+		data.food = 0
+		notify(player, "Ням! Монстр вырос на " .. Config.Short(growth) .. " 📏", Color3.fromRGB(150, 255, 150))
+		syncStats(player)
+		placeMonster(player)
+		updateFoodPile(player)
+		local m = monsters[player]
+		if m then
+			local cf, ext = m:GetBoundingBox()
+			popEvent:FireClient(player, cf.Position + Vector3.new(0, ext.Y / 2 + 2, 0), "+" .. Config.Short(growth) .. " 📏", Color3.fromRGB(150, 255, 150))
+			popEvent:FireClient(player, cf.Position, "BURST", Color3.fromRGB(255, 255, 255))
+		end
+	end)
+end
+
+-- Магазин ------------------------------------------------------------
+
+local function rollWeighted(chances: { [string]: number }): string
+	local total = 0
+	for _, w in chances do
+		total += w
+	end
+	local r = math.random() * total
+	for id, w in chances do
+		r -= w
+		if r <= 0 then
+			return id
+		end
+	end
+	local first = next(chances)
+	return first :: string
+end
+
+local function rollMutation(): string?
+	for _, m in Config.Mutations do
+		if math.random(1, m.oneIn) == 1 then
+			return m.id
+		end
+	end
+	return nil
+end
+
+for eggId, pp in shop.eggPrompts do
+	pp.Triggered:Connect(function(player)
+		local data = profiles[player]
+		if not data then
+			return
+		end
+		local egg = Config.GetEgg(eggId)
+		if data.coins < egg.cost then
+			notify(player, "Не хватает монет: нужно " .. Config.Short(egg.cost) .. " 💰")
+			return
+		end
+		data.coins -= egg.cost
+		data.hatches += 1
+
+		local speciesId = rollWeighted(egg.chances)
+		local mutationId = rollMutation()
+		local newMult = Config.TotalMult(speciesId, mutationId)
+		local oldMult = Config.TotalMult(data.species, data.mutation)
+		local kept = newMult < oldMult
+
+		local result = Config.GetSpecies(speciesId).name
+		local mut = Config.GetMutation(mutationId)
+		if mut then
+			result = mut.name .. " " .. result
+		end
+
+		if not kept then
+			data.species = speciesId
+			data.mutation = mutationId
+			placeMonster(player)
+		end
+		hatchEvent:FireClient(player, {
+			result = result,
+			speciesId = speciesId,
+			mutationId = mutationId,
+			mult = newMult,
+			kept = kept,
+		})
+		if mut and mut.oneIn >= 100 then
+			notifyAll("🔥 " .. player.DisplayName .. " вылупил: " .. result .. " (1 из " .. mut.oneIn .. ")!", Color3.fromRGB(255, 220, 80))
+		end
+		syncStats(player)
+	end)
+end
+
+shop.seedPrompt.Triggered:Connect(function(player)
+	local data = profiles[player]
+	if not data then
+		return
+	end
+	if data.seedLevel >= #Config.Seeds then
+		notify(player, "У тебя уже лучшие семена! ⭐")
+		return
+	end
+	local nextSeed = Config.Seeds[data.seedLevel + 1]
+	if data.coins < nextSeed.cost then
+		notify(player, "Семена «" .. nextSeed.name .. "» стоят " .. Config.Short(nextSeed.cost) .. " 💰")
+		return
+	end
+	data.coins -= nextSeed.cost
+	data.seedLevel += 1
+	notify(player, "Новые семена: " .. nextSeed.name .. "! Они посадятся после сбора урожая 🌱", nextSeed.color)
+	syncStats(player)
+end)
+
+shop.dailyPrompt.Triggered:Connect(function(player)
+	local data = profiles[player]
+	if not data then
+		return
+	end
+	local wait = data.lastDaily + Config.DailyCooldown - os.time()
+	if wait > 0 then
+		notify(player, string.format("Следующий подарок через %d ч %d мин 🎁", wait // 3600, (wait % 3600) // 60))
+		return
+	end
+	local reward = math.max(Config.DailyRewardMin, math.floor(data.size * Config.DailyRewardPerSize))
+	data.coins += reward
+	data.lastDaily = os.time()
+	notify(player, "Подарок дня: +" .. Config.Short(reward) .. " 💰", Color3.fromRGB(255, 220, 80))
+	syncStats(player)
+end)
+
+-- Игроки ------------------------------------------------------------
+
+local function loadData(player: Player)
+	if not store then
+		return newProfile()
+	end
+	local data
+	local success, e = pcall(function()
+		data = store:GetAsync("p_" .. player.UserId)
+	end)
+	if not success then
+		warn("Не удалось загрузить данные " .. player.Name .. ": " .. tostring(e))
+	end
+	if type(data) ~= "table" then
+		return newProfile()
+	end
+	-- Добавить поля, которых не было в старых сохранениях
+	local default = newProfile()
+	for k, v in default do
+		if data[k] == nil then
+			data[k] = v
+		end
+	end
+	for i = 1, Config.BedsPerPlot do
+		if not data.beds[i] then
+			data.beds[i] = default.beds[i]
+		end
+	end
+	return data
+end
+
+local function saveData(player: Player)
+	local data = profiles[player]
+	if not data or not store then
+		return
+	end
+	data.lastSeen = os.time()
+	local success, e = pcall(function()
+		store:SetAsync("p_" .. player.UserId, data)
+	end)
+	if not success then
+		warn("Не удалось сохранить " .. player.Name .. ": " .. tostring(e))
+	end
+end
+
+local function teleportHome(player: Player)
+	local plot = playerPlot[player]
+	local char = player.Character
+	if plot and char then
+		char:PivotTo(plot.spawnCFrame)
+	end
+end
+
+goHomeEvent.OnServerEvent:Connect(teleportHome)
+
+local function onPlayerAdded(player: Player)
+	local leaderstats = Instance.new("Folder")
+	leaderstats.Name = "leaderstats"
+	local coins = Instance.new("NumberValue")
+	coins.Name = "💰 Монеты"
+	coins.Parent = leaderstats
+	local size = Instance.new("NumberValue")
+	size.Name = "📏 Размер"
+	size.Parent = leaderstats
+	leaderstats.Parent = player
+
+	local data = loadData(player)
+	if not player.Parent then
+		return
+	end
+	profiles[player] = data
+
+	-- Найти свободный участок
+	local plot
+	for _, p in plots do
+		if not p.owner then
+			plot = p
+			break
+		end
+	end
+	if plot then
+		plot.owner = player
+		playerPlot[player] = plot;
+		(plot.sign:FindFirstChild("Label") :: TextLabel).Text = "Участок: " .. player.DisplayName
+	end
+
+	-- Офлайн-доход
+	if data.lastSeen > 0 then
+		local away = math.min(os.time() - data.lastSeen, Config.OfflineMaxSeconds)
+		local earned = math.floor(Config.Income(data.size, data.species, data.mutation) * away * Config.OfflineRate)
+		if earned > 0 then
+			data.coins += earned
+			task.delay(4, notify, player, "Пока тебя не было, монстр заработал " .. Config.Short(earned) .. " 💰", Color3.fromRGB(255, 220, 80))
+		end
+	end
+
+	syncStats(player)
+	placeMonster(player)
+	updateBeds(player)
+	updateFoodPile(player)
+
+	player.CharacterAdded:Connect(function()
+		task.wait(0.2)
+		teleportHome(player)
+	end)
+	if player.Character then
+		teleportHome(player)
+	end
+
+	if data.hatches == 0 then
+		task.delay(3, notify, player, "Привет! Собери морковку на грядках и покорми своего монстра 🥕")
+	end
+end
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+for _, p in Players:GetPlayers() do
+	task.spawn(onPlayerAdded, p)
+end
+
+Players.PlayerRemoving:Connect(function(player)
+	saveData(player)
+	local plot = playerPlot[player]
+	if plot then
+		plot.owner = nil
+		resetPlot(plot)
+	end
+	if monsters[player] then
+		monsters[player]:Destroy()
+	end
+	profiles[player] = nil
+	playerPlot[player] = nil
+	monsters[player] = nil
+end)
+
+game:BindToClose(function()
+	if RunService:IsStudio() and not store then
+		return
+	end
+	for _, player in Players:GetPlayers() do
+		task.spawn(saveData, player)
+	end
+	task.wait(3)
+end)
+
+-- Каждую секунду: монеты и грядки
+task.spawn(function()
+	while true do
+		task.wait(1)
+		for player, data in profiles do
+			data.coins += Config.Income(data.size, data.species, data.mutation)
+			syncStats(player)
+			updateBeds(player)
+		end
+	end
+end)
+
+-- Радужные монстры переливаются цветами
+task.spawn(function()
+	local hue = 0
+	while true do
+		task.wait(0.15)
+		hue = (hue + 0.03) % 1
+		for _, model in monsters do
+			local body = model.PrimaryPart
+			if body and body:GetAttribute("Rainbow") then
+				local c = Color3.fromHSV(hue, 0.8, 1)
+				for _, d in model:GetDescendants() do
+					if d:IsA("BasePart") and d.Name ~= "Eye" and d.Name ~= "Pupil" and d.Name ~= "Mouth" then
+						d.Color = c
+					end
+				end
+			end
+		end
+	end
+end)
+
+-- Автосохранение раз в минуту
+task.spawn(function()
+	while true do
+		task.wait(60)
+		for player in profiles do
+			task.spawn(saveData, player)
+		end
+	end
+end)
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="7">
+        <Properties>
+          <string name="Name">MonsterBuilder</string>
+          <string name="Source"><![CDATA[-- Собирает модель монстра из простых деталей.
+-- Вид монстра влияет на цвет и детали, мутация добавляет эффекты.
+
+local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
+
+local MonsterBuilder = {}
+
+local function ball(model: Model, name: string, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material?)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Shape = Enum.PartType.Ball
+	p.Size = size
+	p.CFrame = cf
+	p.Color = color
+	p.Material = material or Enum.Material.SmoothPlastic
+	p.Anchored = true
+	p.CanCollide = false
+	p.Reflectance = 0.04
+	p.Parent = model
+	return p
+end
+
+local function block(model: Model, name: string, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material?)
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.CFrame = cf
+	p.Color = color
+	p.Material = material or Enum.Material.SmoothPlastic
+	p.Anchored = true
+	p.CanCollide = false
+	p.Parent = model
+	return p
+end
+
+local function wedgeHorn(model: Model, cf: CFrame, color: Color3)
+	local p = Instance.new("WedgePart")
+	p.Name = "Horn"
+	p.Size = Vector3.new(0.4, 1.2, 0.8)
+	p.CFrame = cf
+	p.Color = color
+	p.Anchored = true
+	p.CanCollide = false
+	p.Parent = model
+	return p
+end
+
+-- Монстр строится "лицом" в сторону -Z, низ на высоте 0
+function MonsterBuilder.Build(speciesId: string, mutationId: string?): Model
+	local species = Config.GetSpecies(speciesId)
+	local model = Instance.new("Model")
+	model.Name = "Monster"
+
+	local color = species.color
+	local material = Enum.Material.SmoothPlastic
+	if mutationId == "Golden" then
+		color = Color3.fromRGB(255, 200, 40)
+		material = Enum.Material.Foil
+	elseif mutationId == "Cosmic" then
+		color = Color3.fromRGB(40, 10, 90)
+		material = Enum.Material.Neon
+	end
+
+	local body = ball(model, "Body", Vector3.new(4, 4, 4), CFrame.new(0, 2.4, 0), color, material)
+	if speciesId == "Ghost" then
+		body.Transparency = 0.3
+	end
+	model.PrimaryPart = body
+
+	-- Глаза
+	for _, side in { -1, 1 } do
+		ball(model, "Eye", Vector3.new(1.2, 1.2, 1.2), CFrame.new(side * 0.8, 3.1, -1.5), Color3.new(1, 1, 1))
+		ball(model, "Pupil", Vector3.new(0.6, 0.6, 0.6), CFrame.new(side * 0.8, 3.1, -2.05), Color3.new(0, 0, 0))
+	end
+	-- Блеск в глазах
+	for _, side in { -1, 1 } do
+		ball(model, "Pupil", Vector3.new(0.2, 0.2, 0.2), CFrame.new(side * 0.8 - 0.1, 3.22, -2.32), Color3.new(1, 1, 1), Enum.Material.Neon)
+	end
+	-- Щёчки
+	for _, side in { -1, 1 } do
+		ball(model, "Eye", Vector3.new(0.7, 0.7, 0.7), CFrame.new(side * 1.35, 2.3, -1.35), Color3.fromRGB(255, 140, 160))
+	end
+	-- Рот и зубки
+	block(model, "Mouth", Vector3.new(1.2, 0.4, 0.3), CFrame.new(0, 2, -1.9), Color3.fromRGB(80, 0, 20))
+	for _, side in { -1, 1 } do
+		block(model, "Pupil", Vector3.new(0.25, 0.25, 0.1), CFrame.new(side * 0.3, 2.13, -2.07), Color3.new(1, 1, 1))
+	end
+
+	-- Ножки
+	for _, side in { -1, 1 } do
+		ball(model, "Foot", Vector3.new(1.4, 0.8, 1.6), CFrame.new(side * 1.1, 0.4, -0.3), color, material)
+	end
+
+	-- Детали по виду
+	if speciesId == "Fluffy" then
+		for _, side in { -1, 1 } do
+			ball(model, "Ear", Vector3.new(1, 1.4, 1), CFrame.new(side * 1.2, 4.3, 0), color, material)
+		end
+	elseif speciesId == "Rocky" or speciesId == "Dragon" then
+		for _, side in { -1, 1 } do
+			wedgeHorn(model, CFrame.new(side * 0.9, 4.6, 0), Color3.fromRGB(250, 240, 220))
+		end
+	end
+	if speciesId == "Dragon" or speciesId == "Cosmo" then
+		for _, side in { -1, 1 } do
+			block(model, "Wing", Vector3.new(0.2, 2, 3), CFrame.new(side * 2.3, 3, 0.8) * CFrame.Angles(0, 0, math.rad(side * -25)), color, material)
+		end
+		block(model, "Tail", Vector3.new(0.6, 0.6, 2.5), CFrame.new(0, 1.2, 2.6) * CFrame.Angles(math.rad(-20), 0, 0), color, material)
+	end
+	if speciesId == "Cosmo" then
+		ball(model, "Antenna", Vector3.new(0.6, 0.6, 0.6), CFrame.new(0, 5.2, 0), Color3.fromRGB(255, 255, 120), Enum.Material.Neon)
+	end
+
+	-- Эффекты мутаций
+	if mutationId == "Fire" then
+		local fire = Instance.new("Fire")
+		fire.Size = 6
+		fire.Heat = 8
+		fire.Parent = body
+	elseif mutationId == "Golden" then
+		local sparkles = Instance.new("Sparkles")
+		sparkles.SparkleColor = Color3.fromRGB(255, 230, 100)
+		sparkles.Parent = body
+	elseif mutationId == "Rainbow" then
+		body:SetAttribute("Rainbow", true)
+		local sparkles = Instance.new("Sparkles")
+		sparkles.Parent = body
+	elseif mutationId == "Cosmic" then
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(170, 120, 255)
+		light.Range = 20
+		light.Brightness = 3
+		light.Parent = body
+		local stars = Instance.new("ParticleEmitter")
+		stars.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+		stars.Color = ColorSequence.new(Color3.fromRGB(200, 170, 255), Color3.fromRGB(120, 220, 255))
+		stars.Rate = 25
+		stars.Lifetime = NumberRange.new(1, 2)
+		stars.Speed = NumberRange.new(2, 5)
+		stars.SpreadAngle = Vector2.new(180, 180)
+		stars.Parent = body
+	end
+
+	model.WorldPivot = CFrame.new() -- точка опоры у ног
+	model:SetAttribute("IsMonster", true)
+	return model
+end
+
+return MonsterBuilder
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="8">
+        <Properties>
+          <string name="Name">Plants</string>
+          <string name="Source"><![CDATA[-- Модели растений на грядках. Каждое семя выглядит по-своему.
+-- stage: 0 = росток, 1 = подрастает, 2 = почти готово, 3 = созрело
+
+local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
+
+local Plants = {}
+
+local LEAF = Color3.fromRGB(80, 175, 60)
+local UNRIPE = Color3.fromRGB(150, 200, 90)
+
+local function p(model: Model, shape: Enum.PartType?, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material?)
+	local part = Instance.new("Part")
+	part.Anchored = true
+	part.CanCollide = false
+	part.CastShadow = false
+	part.Shape = shape or Enum.PartType.Block
+	part.Size = size
+	part.CFrame = cf
+	part.Color = color
+	part.Material = material or Enum.Material.SmoothPlastic
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.Parent = model
+	return part
+end
+
+local function leaves(model: Model, y: number, count: number, len: number)
+	for k = 1, count do
+		local a = (k / count) * math.pi * 2
+		p(model, nil, Vector3.new(0.3, len, 0.7),
+			CFrame.new(0, y, 0) * CFrame.Angles(0, a, 0) * CFrame.new(0, len / 2 - 0.1, 0.3) * CFrame.Angles(math.rad(25), 0, 0),
+			LEAF, Enum.Material.Grass)
+	end
+end
+
+local function sprout(model: Model)
+	p(model, nil, Vector3.new(0.2, 1, 0.2), CFrame.new(0, 0.5, 0), LEAF)
+	for _, s in { -1, 1 } do
+		p(model, Enum.PartType.Ball, Vector3.new(0.6, 0.6, 0.6), CFrame.new(s * 0.3, 1, 0), LEAF, Enum.Material.Grass)
+	end
+end
+
+local builders = {}
+
+-- 1. Морковка: оранжевый корень торчит из земли, сверху листья
+builders[1] = function(model: Model, ripe: boolean, color: Color3)
+	p(model, Enum.PartType.Cylinder, Vector3.new(1.4, 1.1, 1.1), CFrame.new(0, 0.5, 0) * CFrame.Angles(0, 0, math.rad(90)), ripe and color or UNRIPE)
+	p(model, Enum.PartType.Ball, Vector3.new(1.1, 1.1, 1.1), CFrame.new(0, 1.2, 0), ripe and color or UNRIPE)
+	leaves(model, 1.5, 4, 1.8)
+end
+
+-- 2. Яблоко: маленькое деревце с яблоками
+builders[2] = function(model: Model, ripe: boolean, color: Color3)
+	p(model, Enum.PartType.Cylinder, Vector3.new(2.4, 0.5, 0.5), CFrame.new(0, 1.2, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(120, 80, 45), Enum.Material.Wood)
+	p(model, Enum.PartType.Ball, Vector3.new(2.8, 2.8, 2.8), CFrame.new(0, 3, 0), LEAF, Enum.Material.Grass)
+	for k = 1, 4 do
+		local a = k * math.pi / 2 + 0.4
+		p(model, Enum.PartType.Ball, Vector3.new(0.7, 0.7, 0.7), CFrame.new(math.cos(a) * 1.2, 2.6 + (k % 2) * 0.6, math.sin(a) * 1.2), ripe and color or UNRIPE)
+	end
+end
+
+-- 3. Арбуз: большой полосатый шар на листьях
+builders[3] = function(model: Model, ripe: boolean, color: Color3)
+	leaves(model, 0.1, 5, 1.4)
+	p(model, Enum.PartType.Ball, Vector3.new(2.4, 2.4, 2.4), CFrame.new(0, 1.2, 0), ripe and color or UNRIPE)
+	for k = -1, 1 do
+		local x = k * 0.7
+		local d = 2 * math.sqrt(1.2 ^ 2 - x ^ 2) + 0.08
+		p(model, Enum.PartType.Cylinder, Vector3.new(0.25, d, d), CFrame.new(x, 1.2, 0), ripe and Color3.fromRGB(20, 100, 40) or LEAF)
+	end
+end
+
+-- 4. Драконий фрукт: кактус с розовым колючим плодом
+builders[4] = function(model: Model, ripe: boolean, color: Color3)
+	p(model, Enum.PartType.Cylinder, Vector3.new(2, 0.8, 0.8), CFrame.new(0, 1, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(60, 150, 80), Enum.Material.Grass)
+	local fruit = p(model, Enum.PartType.Ball, Vector3.new(1.8, 1.8, 1.8), CFrame.new(0, 2.6, 0), ripe and color or UNRIPE)
+	for k = 1, 6 do
+		local a = k * math.pi / 3
+		p(model, nil, Vector3.new(0.2, 0.8, 0.5), fruit.CFrame * CFrame.Angles(0, a, 0) * CFrame.new(0, 0.3, 0.8) * CFrame.Angles(math.rad(40), 0, 0), Color3.fromRGB(90, 200, 90))
+	end
+end
+
+-- 5. Звёздная ягода: кустик со светящимися ягодами
+builders[5] = function(model: Model, ripe: boolean, color: Color3)
+	p(model, Enum.PartType.Ball, Vector3.new(2.6, 2.6, 2.6), CFrame.new(0, 1.3, 0), Color3.fromRGB(40, 110, 90), Enum.Material.Grass)
+	for k = 1, 6 do
+		local a = k * math.pi / 3
+		p(model, Enum.PartType.Ball, Vector3.new(0.6, 0.6, 0.6), CFrame.new(math.cos(a) * 1.15, 1.4 + (k % 2) * 0.6, math.sin(a) * 1.15),
+			ripe and color or UNRIPE, ripe and Enum.Material.Neon or Enum.Material.SmoothPlastic)
+	end
+end
+
+-- Строит 3 растения в ряд на грядке
+function Plants.Fill(folder: Folder, bedCFrame: CFrame, seedLevel: number, stage: number)
+	folder:ClearAllChildren()
+	local seed = Config.GetSeed(seedLevel)
+	local build = builders[math.clamp(seedLevel, 1, #builders)]
+	local ripe = stage >= 3
+	local scale = ({ 0.6, 0.55, 0.8, 1 })[stage + 1] or 1
+
+	for k = -1, 1 do
+		local model = Instance.new("Model")
+		model.Name = "Plant"
+		if stage == 0 then
+			sprout(model)
+		else
+			build(model, ripe, seed.color)
+		end
+		model.WorldPivot = CFrame.new() -- точка опоры у земли
+		model:ScaleTo(scale)
+		model:PivotTo(bedCFrame * CFrame.new(k * 3.2, 0.3, 0) * CFrame.Angles(0, k * 0.8, 0))
+		if ripe then
+			local first = model:FindFirstChildWhichIsA("BasePart")
+			if first and k == 0 then
+				local sparkles = Instance.new("ParticleEmitter")
+				sparkles.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+				sparkles.Color = ColorSequence.new(Color3.fromRGB(255, 255, 180))
+				sparkles.Size = NumberSequence.new(0.4, 0)
+				sparkles.Rate = 4
+				sparkles.Lifetime = NumberRange.new(0.8, 1.4)
+				sparkles.Speed = NumberRange.new(1, 2)
+				sparkles.SpreadAngle = Vector2.new(180, 180)
+				sparkles.Parent = first
+			end
+		end
+		model.Parent = folder
+	end
+end
+
+return Plants
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="9">
+        <Properties>
+          <string name="Name">World</string>
+          <string name="Source"><![CDATA[-- Строит карту: землю, освещение, центр с магазином и участки игроков.
+-- Всё создаётся кодом, поэтому игра работает даже в пустом месте.
+-- Ребёнок может потом заменить детали на свои модели.
+
+local Lighting = game:GetService("Lighting")
+local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
+
+local World = {}
+
+World.PlotCount = 6
+World.PlotRadius = 130
+
+local rng = Random.new(2026) -- одинаковая карта при каждом запуске
+
+local function part(props)
+	local p = Instance.new(props.ClassName or "Part")
+	p.Anchored = true
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	for k, v in props do
+		if k ~= "Parent" and k ~= "ClassName" then
+			(p :: any)[k] = v
+		end
+	end
+	p.Parent = props.Parent
+	return p
+end
+World.Part = part
+
+-- Надпись над предметом. width/height в "studs", поэтому вдали она становится меньше
+local function billboard(adornee: BasePart, text: string, offsetY: number, color: Color3?, width: number?, height: number?)
+	local bb = Instance.new("BillboardGui")
+	bb.Size = UDim2.fromScale(width or 8, height or 2)
+	bb.StudsOffset = Vector3.new(0, offsetY, 0)
+	bb.LightInfluence = 0
+	bb.MaxDistance = 120
+	bb.Adornee = adornee
+	local label = Instance.new("TextLabel")
+	label.Name = "Label"
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextScaled = true
+	label.Font = Enum.Font.FredokaOne
+	label.TextColor3 = color or Color3.new(1, 1, 1)
+	label.TextStrokeTransparency = 0.2
+	label.Parent = bb
+	bb.Parent = adornee
+	return bb
+end
+World.Billboard = billboard
+
+local function prompt(parentPart: BasePart, action: string, object: string, distance: number?)
+	local pp = Instance.new("ProximityPrompt")
+	pp.ActionText = action
+	pp.ObjectText = object
+	pp.HoldDuration = 0
+	pp.MaxActivationDistance = distance or 12
+	pp.RequiresLineOfSight = false
+	pp.Parent = parentPart
+	return pp
+end
+World.Prompt = prompt
+
+-- Освещение и небо --------------------------------------------------
+
+function World.SetupLighting()
+	Lighting.ClockTime = 14.5
+	Lighting.Brightness = 2.5
+	Lighting.EnvironmentDiffuseScale = 1
+	Lighting.EnvironmentSpecularScale = 1
+	Lighting.OutdoorAmbient = Color3.fromRGB(140, 140, 160)
+	Lighting.GlobalShadows = true
+
+	local atmosphere = Instance.new("Atmosphere")
+	atmosphere.Density = 0.28
+	atmosphere.Offset = 0.2
+	atmosphere.Color = Color3.fromRGB(200, 225, 255)
+	atmosphere.Decay = Color3.fromRGB(120, 160, 220)
+	atmosphere.Glare = 0.2
+	atmosphere.Haze = 1.2
+	atmosphere.Parent = Lighting
+
+	local cc = Instance.new("ColorCorrectionEffect")
+	cc.Saturation = 0.18
+	cc.Contrast = 0.08
+	cc.Brightness = 0.02
+	cc.TintColor = Color3.fromRGB(255, 250, 240)
+	cc.Parent = Lighting
+
+	local bloom = Instance.new("BloomEffect")
+	bloom.Intensity = 0.6
+	bloom.Size = 30
+	bloom.Threshold = 1.6
+	bloom.Parent = Lighting
+
+	local rays = Instance.new("SunRaysEffect")
+	rays.Intensity = 0.06
+	rays.Spread = 0.6
+	rays.Parent = Lighting
+
+	local clouds = Instance.new("Clouds")
+	clouds.Cover = 0.55
+	clouds.Density = 0.6
+	clouds.Parent = workspace.Terrain
+end
+
+-- Декорации ----------------------------------------------------------
+
+local LEAF_COLORS = {
+	Color3.fromRGB(70, 160, 60),
+	Color3.fromRGB(90, 180, 70),
+	Color3.fromRGB(60, 140, 80),
+	Color3.fromRGB(255, 170, 200), -- сакура
+}
+
+function World.Tree(parent: Instance, pos: Vector3, scale: number?)
+	local s = scale or 1
+	local m = Instance.new("Model")
+	m.Name = "Tree"
+	local h = rng:NextNumber(8, 12) * s
+	part({
+		Name = "Trunk",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(h, 1.6 * s, 1.6 * s),
+		CFrame = CFrame.new(pos + Vector3.new(0, h / 2, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(110, 75, 45),
+		Material = Enum.Material.Wood,
+		Parent = m,
+	})
+	local leaf = LEAF_COLORS[rng:NextInteger(1, #LEAF_COLORS)]
+	for i = 1, 4 do
+		local r = rng:NextNumber(5, 7.5) * s
+		local offset = Vector3.new(rng:NextNumber(-2.5, 2.5) * s, h + rng:NextNumber(-1, 2.5) * s, rng:NextNumber(-2.5, 2.5) * s)
+		if i == 1 then
+			offset = Vector3.new(0, h + 1.5 * s, 0)
+		end
+		part({
+			Name = "Leaves",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(r, r, r),
+			Position = pos + offset,
+			Color = leaf:Lerp(Color3.new(1, 1, 1), rng:NextNumber(0, 0.12)),
+			Material = Enum.Material.Grass,
+			CastShadow = true,
+			Parent = m,
+		})
+	end
+	m.Parent = parent
+	return m
+end
+
+local FLOWER_COLORS = {
+	Color3.fromRGB(255, 90, 120),
+	Color3.fromRGB(255, 220, 60),
+	Color3.fromRGB(170, 120, 255),
+	Color3.fromRGB(255, 255, 255),
+	Color3.fromRGB(255, 150, 60),
+}
+
+function World.Flower(parent: Instance, pos: Vector3)
+	local stemH = rng:NextNumber(0.8, 1.6)
+	part({
+		Name = "Stem",
+		Size = Vector3.new(0.15, stemH, 0.15),
+		Position = pos + Vector3.new(0, stemH / 2, 0),
+		Color = Color3.fromRGB(60, 150, 50),
+		CanCollide = false,
+		CastShadow = false,
+		Parent = parent,
+	})
+	part({
+		Name = "Petals",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(0.6, 0.6, 0.6),
+		Position = pos + Vector3.new(0, stemH + 0.1, 0),
+		Color = FLOWER_COLORS[rng:NextInteger(1, #FLOWER_COLORS)],
+		CanCollide = false,
+		CastShadow = false,
+		Parent = parent,
+	})
+end
+
+function World.Rock(parent: Instance, pos: Vector3)
+	local s = rng:NextNumber(1.5, 4)
+	part({
+		Name = "Rock",
+		Size = Vector3.new(s * 1.3, s * 0.8, s),
+		CFrame = CFrame.new(pos + Vector3.new(0, s * 0.25, 0)) * CFrame.Angles(rng:NextNumber(-0.3, 0.3), rng:NextNumber(0, 6), rng:NextNumber(-0.3, 0.3)),
+		Color = Color3.fromRGB(130, 130, 135),
+		Material = Enum.Material.Rock,
+		Parent = parent,
+	})
+end
+
+-- Земля и центр -------------------------------------------------------
+
+function World.BuildGround()
+	local map = Instance.new("Folder")
+	map.Name = "Map"
+	map.Parent = workspace
+
+	local terrain = workspace.Terrain
+	terrain:FillBlock(CFrame.new(0, -4, 0), Vector3.new(1000, 8, 1000), Enum.Material.Grass)
+	terrain:SetMaterialColor(Enum.Material.Grass, Color3.fromRGB(105, 175, 75))
+	terrain:SetMaterialColor(Enum.Material.LeafyGrass, Color3.fromRGB(90, 160, 70))
+
+	-- Пруды между участками
+	for i = 1, World.PlotCount do
+		local a = (i - 0.5) / World.PlotCount * math.pi * 2
+		local p = Vector3.new(math.cos(a) * 250, -2, math.sin(a) * 250)
+		terrain:FillCylinder(CFrame.new(p), 4, rng:NextNumber(14, 22), Enum.Material.Water)
+		terrain:FillCylinder(CFrame.new(p + Vector3.new(0, -2.5, 0)), 1, 26, Enum.Material.Sand)
+	end
+
+	local deco = Instance.new("Folder")
+	deco.Name = "Decorations"
+	deco.Parent = map
+
+	-- Площадь
+	part({
+		Name = "Plaza",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.6, 76, 76),
+		CFrame = CFrame.new(0, 0.3, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(225, 210, 180),
+		Material = Enum.Material.Cobblestone,
+		Parent = map,
+	})
+	part({
+		Name = "PlazaRing",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.5, 80, 80),
+		CFrame = CFrame.new(0, 0.2, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(170, 160, 150),
+		Material = Enum.Material.Slate,
+		Parent = map,
+	})
+
+	-- Фонтан в центре
+	part({
+		Name = "FountainBase",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(2, 14, 14),
+		CFrame = CFrame.new(0, 1.3, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(200, 200, 210),
+		Material = Enum.Material.Marble,
+		Parent = map,
+	})
+	part({
+		Name = "FountainWater",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.4, 12, 12),
+		CFrame = CFrame.new(0, 2.2, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(80, 180, 255),
+		Material = Enum.Material.Glass,
+		Transparency = 0.3,
+		CanCollide = false,
+		Parent = map,
+	})
+	local pillar = part({
+		Name = "FountainPillar",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(6, 2, 2),
+		CFrame = CFrame.new(0, 5, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(200, 200, 210),
+		Material = Enum.Material.Marble,
+		Parent = map,
+	})
+	local splash = Instance.new("ParticleEmitter")
+	splash.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	splash.Color = ColorSequence.new(Color3.fromRGB(170, 220, 255))
+	splash.Size = NumberSequence.new(0.6, 0.2)
+	splash.Transparency = NumberSequence.new(0.2, 1)
+	splash.Rate = 40
+	splash.Lifetime = NumberRange.new(1, 1.5)
+	splash.Speed = NumberRange.new(10, 14)
+	splash.SpreadAngle = Vector2.new(25, 25)
+	splash.Acceleration = Vector3.new(0, -25, 0)
+	splash.EmissionDirection = Enum.NormalId.Right -- цилиндр повёрнут, "право" смотрит вверх
+	splash.Parent = pillar
+
+	local spawn = Instance.new("SpawnLocation")
+	spawn.Anchored = true
+	spawn.Size = Vector3.new(8, 0.4, 8)
+	spawn.Position = Vector3.new(0, 0.5, 18)
+	spawn.Transparency = 1
+	spawn.CanCollide = false
+	spawn.Neutral = true
+	local decal = spawn:FindFirstChildOfClass("Decal")
+	if decal then
+		decal:Destroy()
+	end
+	spawn.Parent = map
+
+	-- Дорожки от площади к каждому участку
+	for i = 1, World.PlotCount do
+		local a = (i - 1) / World.PlotCount * math.pi * 2
+		local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+		local startR, endR = 38, World.PlotRadius - 40
+		local mid = dir * (startR + endR) / 2
+		part({
+			Name = "Path",
+			Size = Vector3.new(12, 0.4, endR - startR + 2),
+			CFrame = CFrame.lookAt(mid + Vector3.new(0, 0.2, 0), dir * endR + Vector3.new(0, 0.2, 0)),
+			Color = Color3.fromRGB(205, 175, 130),
+			Material = Enum.Material.Pavement,
+			Parent = deco,
+		})
+		-- Фонари вдоль дорожки
+		for _, side in { -1, 1 } do
+			local right = Vector3.new(-dir.Z, 0, dir.X)
+			local lp = dir * ((startR + endR) / 2) + right * side * 8
+			part({
+				Name = "LampPost",
+				Size = Vector3.new(0.6, 9, 0.6),
+				Position = lp + Vector3.new(0, 4.5, 0),
+				Color = Color3.fromRGB(50, 50, 60),
+				Material = Enum.Material.Metal,
+				Parent = deco,
+			})
+			local bulb = part({
+				Name = "Lamp",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(1.6, 1.6, 1.6),
+				Position = lp + Vector3.new(0, 9.5, 0),
+				Color = Color3.fromRGB(255, 230, 160),
+				Material = Enum.Material.Neon,
+				Parent = deco,
+			})
+			local light = Instance.new("PointLight")
+			light.Range = 14
+			light.Brightness = 1
+			light.Color = Color3.fromRGB(255, 220, 160)
+			light.Parent = bulb
+		end
+	end
+
+	-- Деревья, камни и цветы вокруг (не на участках и не на дорожках)
+	local function freeSpot(p: Vector3): boolean
+		local r = p.Magnitude
+		if r < 48 then
+			return false
+		end
+		for i = 1, World.PlotCount do
+			local a = (i - 1) / World.PlotCount * math.pi * 2
+			local c = Vector3.new(math.cos(a), 0, math.sin(a)) * World.PlotRadius
+			if (p - c).Magnitude < 62 then
+				return false
+			end
+			-- дорожка
+			local dir = Vector3.new(math.cos(a), 0, math.sin(a))
+			local along = p:Dot(dir)
+			local across = (p - dir * along).Magnitude
+			if along > 0 and along < World.PlotRadius and across < 12 then
+				return false
+			end
+		end
+		return true
+	end
+
+	local placed = 0
+	while placed < 70 do
+		local p = Vector3.new(rng:NextNumber(-320, 320), 0, rng:NextNumber(-320, 320))
+		if freeSpot(p) then
+			placed += 1
+			World.Tree(deco, p, rng:NextNumber(0.9, 1.5))
+		end
+	end
+	placed = 0
+	while placed < 40 do
+		local p = Vector3.new(rng:NextNumber(-300, 300), 0, rng:NextNumber(-300, 300))
+		if freeSpot(p) then
+			placed += 1
+			World.Rock(deco, p)
+		end
+	end
+	placed = 0
+	while placed < 250 do
+		local p = Vector3.new(rng:NextNumber(-260, 260), 0, rng:NextNumber(-260, 260))
+		if freeSpot(p) then
+			placed += 1
+			World.Flower(deco, p)
+		end
+	end
+
+	return map
+end
+
+-- Прилавок с навесом в полоску
+local function stall(parent: Instance, cf: CFrame, color1: Color3, color2: Color3)
+	part({
+		Name = "Counter",
+		Size = Vector3.new(10, 3, 4),
+		CFrame = cf * CFrame.new(0, 1.5, 2),
+		Color = Color3.fromRGB(150, 100, 60),
+		Material = Enum.Material.WoodPlanks,
+		Parent = parent,
+	})
+	for _, x in { -4.6, 4.6 } do
+		part({
+			Name = "Pole",
+			Size = Vector3.new(0.6, 9, 0.6),
+			CFrame = cf * CFrame.new(x, 4.5, 3.6),
+			Color = Color3.fromRGB(240, 240, 240),
+			Parent = parent,
+		})
+	end
+	for s = 0, 4 do
+		part({
+			Name = "Awning",
+			Size = Vector3.new(2, 0.3, 6),
+			CFrame = cf * CFrame.new(-4 + s * 2, 9.2, 1.5) * CFrame.Angles(math.rad(-15), 0, 0),
+			Color = (s % 2 == 0) and color1 or color2,
+			Material = Enum.Material.Fabric,
+			Parent = parent,
+		})
+	end
+end
+
+-- Центр: 3 яйца, стойка семян, сундук ежедневной награды
+function World.BuildShop(map: Folder)
+	local shop = Instance.new("Folder")
+	shop.Name = "Shop"
+	shop.Parent = map
+
+	local eggPrompts = {}
+	for i, egg in Config.Eggs do
+		local angle = math.rad(-35 + (i - 1) * 35)
+		local pos = Vector3.new(math.sin(angle) * 26, 0, -math.cos(angle) * 26)
+		local face = CFrame.lookAt(pos, Vector3.new(0, 0, 0))
+		-- Пьедестал
+		part({
+			Name = egg.id .. "Pedestal",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(3, 8, 8),
+			CFrame = CFrame.new(pos + Vector3.new(0, 1.5, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = Color3.fromRGB(245, 240, 230),
+			Material = Enum.Material.Marble,
+			Parent = shop,
+		})
+		local ring = part({
+			Name = egg.id .. "Glow",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(0.3, 8.6, 8.6),
+			CFrame = CFrame.new(pos + Vector3.new(0, 2.9, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color = egg.color,
+			Material = Enum.Material.Neon,
+			Parent = shop,
+		})
+		ring.CastShadow = false
+		local eggPart = part({
+			Name = egg.id .. "Egg",
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(5, 5, 5),
+			CFrame = face + Vector3.new(0, 7, 0),
+			Color = egg.color,
+			Material = Enum.Material.SmoothPlastic,
+			Reflectance = 0.1,
+			Parent = shop,
+		})
+		eggPart:SetAttribute("SpinningEgg", true)
+		local mesh = Instance.new("SpecialMesh")
+		mesh.MeshType = Enum.MeshType.Sphere
+		mesh.Scale = Vector3.new(1, 1.3, 1)
+		mesh.Parent = eggPart
+		local light = Instance.new("PointLight")
+		light.Color = egg.color
+		light.Range = 12
+		light.Brightness = 2
+		light.Parent = eggPart
+		local sparkle = Instance.new("ParticleEmitter")
+		sparkle.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+		sparkle.Color = ColorSequence.new(egg.color)
+		sparkle.Size = NumberSequence.new(0.5, 0)
+		sparkle.Rate = 6
+		sparkle.Lifetime = NumberRange.new(1, 2)
+		sparkle.Speed = NumberRange.new(1, 2)
+		sparkle.SpreadAngle = Vector2.new(180, 180)
+		sparkle.Parent = eggPart
+		billboard(eggPart, egg.name .. "\n💰 " .. Config.Short(egg.cost), 5.5, egg.color, 10, 3.2)
+		eggPrompts[egg.id] = prompt(eggPart, "Купить и вылупить", egg.name)
+	end
+
+	-- Лавка семян
+	local seedCF = CFrame.lookAt(Vector3.new(-28, 0, 14), Vector3.new(0, 0, 0))
+	local seedShop = Instance.new("Model")
+	seedShop.Name = "SeedShop"
+	stall(seedShop, seedCF, Color3.fromRGB(90, 190, 80), Color3.fromRGB(255, 255, 255))
+	seedShop.Parent = shop
+	for k = -1, 1 do
+		local seed = Config.Seeds[k + 3]
+		part({
+			Name = "SeedBag",
+			Size = Vector3.new(1.6, 2, 1),
+			CFrame = seedCF * CFrame.new(k * 3, 4, 2),
+			Color = seed.color,
+			Material = Enum.Material.Fabric,
+			Parent = seedShop,
+		})
+	end
+	local seedCounter = seedShop:FindFirstChild("Counter") :: BasePart
+	billboard(seedCounter, "🌱 Семена", 8, Color3.fromRGB(180, 255, 150), 8, 2)
+	local seedPrompt = prompt(seedCounter, "Улучшить семена", "Лавка семян")
+
+	-- Сундук с подарком дня
+	local chestCF = CFrame.lookAt(Vector3.new(28, 0, 14), Vector3.new(0, 0, 0))
+	local chestModel = Instance.new("Model")
+	chestModel.Name = "DailyChest"
+	stall(chestModel, chestCF, Color3.fromRGB(255, 190, 40), Color3.fromRGB(230, 60, 60))
+	local chest = part({
+		Name = "Chest",
+		Size = Vector3.new(4, 2.4, 2.6),
+		CFrame = chestCF * CFrame.new(0, 4.2, 2),
+		Color = Color3.fromRGB(150, 90, 40),
+		Material = Enum.Material.Wood,
+		Parent = chestModel,
+	})
+	part({
+		Name = "ChestTrim",
+		Size = Vector3.new(4.2, 0.4, 2.8),
+		CFrame = chestCF * CFrame.new(0, 4.8, 2),
+		Color = Color3.fromRGB(255, 200, 40),
+		Material = Enum.Material.Metal,
+		Parent = chestModel,
+	})
+	chestModel.Parent = shop
+	local chestSparkles = Instance.new("Sparkles")
+	chestSparkles.SparkleColor = Color3.fromRGB(255, 220, 80)
+	chestSparkles.Parent = chest
+	billboard(chest, "🎁 Подарок дня", 6, Color3.fromRGB(255, 220, 80), 8, 2)
+	local dailyPrompt = prompt(chest, "Забрать подарок", "Сундук")
+
+	return {
+		eggPrompts = eggPrompts,
+		seedPrompt = seedPrompt,
+		dailyPrompt = dailyPrompt,
+	}
+end
+
+-- Один участок игрока --------------------------------------------------
+
+function World.BuildPlot(map: Folder, index: number)
+	local angle = (index - 1) / World.PlotCount * math.pi * 2
+	local pos = Vector3.new(math.cos(angle) * World.PlotRadius, 0, math.sin(angle) * World.PlotRadius)
+	local origin = CFrame.lookAt(pos, Vector3.new(0, 0, 0))
+
+	local model = Instance.new("Model")
+	model.Name = "Plot" .. index
+
+	local base = part({
+		Name = "Base",
+		Size = Vector3.new(80, 0.6, 80),
+		CFrame = origin * CFrame.new(0, 0.3, 0),
+		Color = Color3.fromRGB(120, 195, 85),
+		Material = Enum.Material.Grass,
+		Parent = model,
+	})
+	model.PrimaryPart = base
+
+	-- Забор по краю, с проходом спереди
+	local fenceColor = Color3.fromRGB(240, 235, 225)
+	local function fenceLine(from: Vector3, to: Vector3)
+		local len = (to - from).Magnitude
+		local n = math.floor(len / 5)
+		for k = 0, n do
+			local p = from:Lerp(to, k / n)
+			part({
+				Name = "FencePost",
+				Size = Vector3.new(0.8, 4, 0.8),
+				CFrame = origin * CFrame.new(p + Vector3.new(0, 2.6, 0)),
+				Color = fenceColor,
+				Material = Enum.Material.Wood,
+				Parent = model,
+			})
+		end
+		local mid = (from + to) / 2
+		for _, y in { 1.8, 3.4 } do
+			part({
+				Name = "FenceRail",
+				Size = Vector3.new(0.4, 0.5, len),
+				CFrame = origin * CFrame.lookAt(mid + Vector3.new(0, y, 0), to + Vector3.new(0, y, 0)),
+				Color = fenceColor,
+				Material = Enum.Material.Wood,
+				Parent = model,
+			})
+		end
+	end
+	local e = 39
+	fenceLine(Vector3.new(-e, 0, e), Vector3.new(e, 0, e))
+	fenceLine(Vector3.new(-e, 0, -e), Vector3.new(-e, 0, e))
+	fenceLine(Vector3.new(e, 0, -e), Vector3.new(e, 0, e))
+	fenceLine(Vector3.new(-e, 0, -e), Vector3.new(-8, 0, -e))
+	fenceLine(Vector3.new(8, 0, -e), Vector3.new(e, 0, -e))
+
+	-- Арка над входом с именем владельца
+	for _, x in { -7, 7 } do
+		part({
+			Name = "ArchPost",
+			Size = Vector3.new(1.4, 12, 1.4),
+			CFrame = origin * CFrame.new(x, 6.6, -e),
+			Color = Color3.fromRGB(130, 90, 55),
+			Material = Enum.Material.Wood,
+			Parent = model,
+		})
+	end
+	local archTop = part({
+		Name = "ArchTop",
+		Size = Vector3.new(17, 2.4, 1.2),
+		CFrame = origin * CFrame.new(0, 13.4, -e),
+		Color = Color3.fromRGB(150, 105, 65),
+		Material = Enum.Material.WoodPlanks,
+		Parent = model,
+	})
+	local sign = billboard(archTop, "Свободный участок", 3, Color3.new(1, 1, 1), 16, 3)
+	sign.Name = "OwnerSign"
+	sign.MaxDistance = 200
+
+	-- Дорожка внутри участка до монстра
+	part({
+		Name = "InnerPath",
+		Size = Vector3.new(6, 0.2, 60),
+		CFrame = origin * CFrame.new(0, 0.65, -8),
+		Color = Color3.fromRGB(205, 175, 130),
+		Material = Enum.Material.Pavement,
+		Parent = model,
+	})
+
+	-- Грядки: 2 ряда по 3, с деревянными рамками
+	local beds = {}
+	local i = 0
+	for row = 0, 1 do
+		for col = -1, 1 do
+			if col == 0 then
+				continue -- в центре дорожка
+			end
+			for sub = 0, 1 do
+				i += 1
+				local x = col * (8 + sub * 13)
+				local bedCF = origin * CFrame.new(x, 0.9, -24 + row * 13)
+				local soil = part({
+					Name = "Bed" .. i,
+					Size = Vector3.new(10, 0.6, 9),
+					CFrame = bedCF,
+					Color = Color3.fromRGB(95, 60, 35),
+					Material = Enum.Material.Ground,
+					Parent = model,
+				})
+				-- Рамка
+				for _, side in { -1, 1 } do
+					part({
+						Name = "Frame",
+						Size = Vector3.new(11, 1.2, 0.6),
+						CFrame = bedCF * CFrame.new(0, 0.1, side * 4.8),
+						Color = Color3.fromRGB(160, 110, 65),
+						Material = Enum.Material.WoodPlanks,
+						Parent = model,
+					})
+					part({
+						Name = "Frame",
+						Size = Vector3.new(0.6, 1.2, 9),
+						CFrame = bedCF * CFrame.new(side * 5.2, 0.1, 0),
+						Color = Color3.fromRGB(160, 110, 65),
+						Material = Enum.Material.WoodPlanks,
+						Parent = model,
+					})
+				end
+				local plants = Instance.new("Folder")
+				plants.Name = "Plants"
+				plants.Parent = soil
+				local pp = prompt(soil, "Растёт...", "Грядка", 9)
+				beds[i] = { bed = soil, plants = plants, prompt = pp, stage = -1, level = 0 }
+			end
+		end
+	end
+
+	-- Кормушка: деревянное корыто с едой
+	local troughCF = origin * CFrame.new(0, 0.6, 6)
+	local trough = part({
+		Name = "Trough",
+		Size = Vector3.new(9, 1, 4),
+		CFrame = troughCF * CFrame.new(0, 0.5, 0),
+		Color = Color3.fromRGB(150, 100, 55),
+		Material = Enum.Material.WoodPlanks,
+		Parent = model,
+	})
+	for _, side in { -1, 1 } do
+		part({
+			Name = "TroughSide",
+			Size = Vector3.new(9, 1.6, 0.5),
+			CFrame = troughCF * CFrame.new(0, 1.3, side * 1.8),
+			Color = Color3.fromRGB(130, 85, 45),
+			Material = Enum.Material.WoodPlanks,
+			Parent = model,
+		})
+		part({
+			Name = "TroughSide",
+			Size = Vector3.new(0.5, 1.6, 4),
+			CFrame = troughCF * CFrame.new(side * 4.3, 1.3, 0),
+			Color = Color3.fromRGB(130, 85, 45),
+			Material = Enum.Material.WoodPlanks,
+			Parent = model,
+		})
+	end
+	local foodPile = Instance.new("Folder")
+	foodPile.Name = "FoodPile"
+	foodPile.Parent = model
+	billboard(trough, "🍖 Покорми меня!", 3, Color3.fromRGB(255, 230, 150), 7, 1.6)
+	local feedPrompt = prompt(trough, "Покормить монстра", "Кормушка", 14)
+
+	-- Немного цветов и пара деревьев в углах участка
+	for _, c in { Vector3.new(-32, 0, 32), Vector3.new(32, 0, 32) } do
+		World.Tree(model, (origin * CFrame.new(c)).Position + Vector3.new(0, 0.6, 0), 0.9)
+	end
+	for _ = 1, 30 do
+		local lp = Vector3.new(rng:NextNumber(-36, 36), 0.6, rng:NextNumber(-36, 36))
+		if math.abs(lp.X) > 30 or lp.Z > 30 then
+			World.Flower(model, (origin * CFrame.new(lp)).Position)
+		end
+	end
+
+	model.Parent = map
+
+	return {
+		index = index,
+		model = model,
+		origin = origin,
+		sign = sign,
+		beds = beds,
+		feedPrompt = feedPrompt,
+		trough = trough,
+		foodPile = foodPile,
+		monsterSpot = origin * CFrame.new(0, 0.6, 22),
+		spawnCFrame = origin * CFrame.new(0, 4, -46) * CFrame.Angles(0, math.pi, 0),
+		owner = nil :: Player?,
+	}
+end
+
+return World
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="StarterPlayer" referent="10">
+    <Properties>
+      <string name="Name">StarterPlayer</string>
+    </Properties>
+    <Item class="StarterPlayerScripts" referent="11">
+      <Properties>
+        <string name="Name">StarterPlayerScripts</string>
+      </Properties>
+      <Item class="Folder" referent="12">
+        <Properties>
+          <string name="Name">Client</string>
+        </Properties>
+        <Item class="LocalScript" referent="13">
+          <Properties>
+            <string name="Name">Effects</string>
+            <string name="Source"><![CDATA[-- Красота в мире: монстры покачиваются, яйца крутятся,
+-- над грядками всплывают цифры "+1 🥕".
+-- Всё это только на экране игрока, сервер не нагружается.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+
+-- Всплывающая надпись в мире
+local function popText(position: Vector3, text: string, color: Color3?)
+	local anchor = Instance.new("Part")
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(0.1, 0.1, 0.1)
+	anchor.Position = position
+	anchor.Parent = workspace
+
+	local bb = Instance.new("BillboardGui")
+	bb.Size = UDim2.fromOffset(160, 50)
+	bb.AlwaysOnTop = true
+	bb.LightInfluence = 0
+	bb.Parent = anchor
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextScaled = true
+	label.Font = Enum.Font.FredokaOne
+	label.TextColor3 = color or Color3.new(1, 1, 1)
+	label.TextStrokeTransparency = 0
+	label.Parent = bb
+	local scale = Instance.new("UIScale")
+	scale.Scale = 0.3
+	scale.Parent = label
+
+	TweenService:Create(scale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	TweenService:Create(anchor, TweenInfo.new(1.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = position + Vector3.new(0, 5, 0) }):Play()
+	task.delay(0.7, function()
+		TweenService:Create(label, TweenInfo.new(0.5), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+	end)
+	task.delay(1.3, function()
+		anchor:Destroy()
+	end)
+end
+
+-- Вспышка звёздочек (когда монстр ест)
+local function burst(position: Vector3)
+	local anchor = Instance.new("Part")
+	anchor.Anchored = true
+	anchor.CanCollide = false
+	anchor.CanQuery = false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(1, 1, 1)
+	anchor.Position = position
+	anchor.Parent = workspace
+	local pe = Instance.new("ParticleEmitter")
+	pe.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	pe.Color = ColorSequence.new(Color3.fromRGB(255, 240, 120), Color3.fromRGB(150, 255, 150))
+	pe.Size = NumberSequence.new(1.5, 0)
+	pe.Lifetime = NumberRange.new(0.6, 1.2)
+	pe.Speed = NumberRange.new(15, 25)
+	pe.SpreadAngle = Vector2.new(180, 180)
+	pe.Rate = 0
+	pe.Parent = anchor
+	pe:Emit(60)
+	task.delay(2, function()
+		anchor:Destroy()
+	end)
+end
+
+remotes.Pop.OnClientEvent:Connect(function(position: Vector3, text: string, color: Color3?)
+	if text == "BURST" then
+		burst(position)
+	else
+		popText(position, text, color)
+	end
+end)
+
+-- Анимации каждый кадр
+local eggs = {}
+local function trackEgg(inst: Instance)
+	if inst:IsA("BasePart") and inst:GetAttribute("SpinningEgg") then
+		eggs[inst] = inst.CFrame
+	end
+end
+for _, d in workspace:GetDescendants() do
+	trackEgg(d)
+end
+workspace.DescendantAdded:Connect(trackEgg)
+
+RunService.RenderStepped:Connect(function()
+	local t = os.clock()
+
+	for egg, base in eggs do
+		if egg.Parent then
+			egg.CFrame = base * CFrame.new(0, math.sin(t * 2) * 0.5, 0) * CFrame.Angles(0, t * 1.2, math.sin(t * 3) * 0.08)
+		else
+			eggs[egg] = nil
+		end
+	end
+
+	local map = workspace:FindFirstChild("Map")
+	if not map then
+		return
+	end
+	for _, plot in map:GetChildren() do
+		if not plot:IsA("Model") then
+			continue
+		end
+		for _, m in plot:GetChildren() do
+			if m:IsA("Model") and m:GetAttribute("IsMonster") then
+				local base = m:GetAttribute("BaseCFrame")
+				local scale = m:GetAttribute("Scale") or 1
+				if typeof(base) == "CFrame" then
+					local phase = (base.Position.X + base.Position.Z) * 0.05
+					local hop = math.abs(math.sin(t * 2.2 + phase)) * 0.35 * scale
+					local sway = math.sin(t * 1.1 + phase) * 0.12
+					m:PivotTo(base * CFrame.new(0, hop, 0) * CFrame.Angles(0, sway, 0))
+				end
+			end
+		end
+	end
+end)
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="LocalScript" referent="14">
+          <Properties>
+            <string name="Name">UI</string>
+            <string name="Source"><![CDATA[-- Интерфейс игрока: монеты, еда, монстр, уведомления и окно вылупления.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+
+local player = Players.LocalPlayer
+local gui = Instance.new("ScreenGui")
+gui.Name = "MonsterUI"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = player:WaitForChild("PlayerGui")
+
+-- На маленьких экранах (телефон) всё немного уменьшаем
+local uiScale = Instance.new("UIScale")
+uiScale.Parent = gui
+local function rescale()
+	local cam = workspace.CurrentCamera
+	if cam then
+		uiScale.Scale = math.clamp(cam.ViewportSize.Y / 800, 0.65, 1.1)
+	end
+end
+rescale()
+workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(rescale)
+
+local FONT = Enum.Font.FredokaOne
+
+local function corner(parent: Instance, r: number?)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r or 14)
+	c.Parent = parent
+end
+
+local function stroke(parent: Instance, color: Color3, thickness: number?)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness or 3
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+local function gradient(parent: Instance, top: Color3, bottom: Color3)
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(top, bottom)
+	g.Rotation = 90
+	g.Parent = parent
+	return g
+end
+
+local function textLabel(parent: Instance, text: string): TextLabel
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Text = text
+	l.TextScaled = true
+	l.Font = FONT
+	l.TextColor3 = Color3.new(1, 1, 1)
+	l.Parent = parent
+	local s = Instance.new("UIStroke")
+	s.Thickness = 2
+	s.Color = Color3.fromRGB(30, 20, 40)
+	s.Parent = l
+	return l
+end
+
+-- Карточка со значком и числом
+local function statChip(order: number, icon: string, top: Color3, bottom: Color3)
+	local chip = Instance.new("Frame")
+	chip.Size = UDim2.fromOffset(230, 54)
+	chip.LayoutOrder = order
+	chip.BackgroundColor3 = Color3.new(1, 1, 1)
+	corner(chip, 27)
+	stroke(chip, Color3.fromRGB(255, 255, 255), 3)
+	gradient(chip, top, bottom)
+
+	local bubble = Instance.new("Frame")
+	bubble.Size = UDim2.fromOffset(62, 62)
+	bubble.Position = UDim2.new(0, -8, 0.5, -31)
+	bubble.BackgroundColor3 = Color3.new(1, 1, 1)
+	bubble.Parent = chip
+	corner(bubble, 31)
+	stroke(bubble, top:Lerp(Color3.new(0, 0, 0), 0.25), 3)
+	local iconLabel = textLabel(bubble, icon)
+	iconLabel.Size = UDim2.fromScale(0.75, 0.75)
+	iconLabel.Position = UDim2.fromScale(0.125, 0.125)
+
+	local value = textLabel(chip, "0")
+	value.Size = UDim2.new(1, -72, 0.7, 0)
+	value.Position = UDim2.new(0, 62, 0.15, 0)
+	value.TextXAlignment = Enum.TextXAlignment.Left
+	return chip, value
+end
+
+-- Левая колонка
+local column = Instance.new("Frame")
+column.BackgroundTransparency = 1
+column.Size = UDim2.fromOffset(250, 330)
+column.AnchorPoint = Vector2.new(0, 0.5)
+column.Position = UDim2.new(0, 24, 0.5, 0)
+column.Parent = gui
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 16)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = column
+
+local coinsChip, coinsValue = statChip(1, "💰", Color3.fromRGB(255, 210, 60), Color3.fromRGB(255, 150, 20))
+coinsChip.Parent = column
+local incomeLabel = textLabel(coinsChip, "")
+incomeLabel.Size = UDim2.new(0, 120, 0, 20)
+incomeLabel.Position = UDim2.new(1, -120, 1, -6)
+incomeLabel.TextColor3 = Color3.fromRGB(210, 255, 180)
+incomeLabel.TextXAlignment = Enum.TextXAlignment.Right
+
+local sizeChip, sizeValue = statChip(2, "📏", Color3.fromRGB(120, 220, 120), Color3.fromRGB(40, 160, 80))
+sizeChip.Parent = column
+local foodChip, foodValue = statChip(3, "🥕", Color3.fromRGB(255, 150, 90), Color3.fromRGB(230, 90, 50))
+foodChip.Parent = column
+
+-- Кнопка "Домой"
+local homeButton = Instance.new("TextButton")
+homeButton.Size = UDim2.fromOffset(170, 56)
+homeButton.LayoutOrder = 4
+homeButton.Text = ""
+homeButton.BackgroundColor3 = Color3.new(1, 1, 1)
+homeButton.Parent = column
+corner(homeButton, 18)
+stroke(homeButton, Color3.fromRGB(255, 255, 255), 3)
+gradient(homeButton, Color3.fromRGB(110, 190, 255), Color3.fromRGB(50, 120, 230))
+local homeText = textLabel(homeButton, "🏠 Домой")
+homeText.Size = UDim2.new(1, -16, 0.7, 0)
+homeText.Position = UDim2.new(0, 8, 0.15, 0)
+homeButton.Activated:Connect(function()
+	remotes.GoHome:FireServer()
+end)
+
+-- Название монстра сверху
+local banner = Instance.new("Frame")
+banner.AnchorPoint = Vector2.new(0.5, 0)
+banner.Position = UDim2.new(0.5, 0, 0, 8)
+banner.Size = UDim2.fromOffset(360, 50)
+banner.BackgroundColor3 = Color3.new(1, 1, 1)
+banner.Parent = gui
+corner(banner, 25)
+stroke(banner, Color3.fromRGB(255, 255, 255), 3)
+gradient(banner, Color3.fromRGB(170, 110, 255), Color3.fromRGB(110, 60, 200))
+local bannerText = textLabel(banner, "")
+bannerText.Size = UDim2.new(1, -24, 0.72, 0)
+bannerText.Position = UDim2.new(0, 12, 0.14, 0)
+
+-- Подпрыгивание числа, когда оно растёт
+local function bump(label: TextLabel)
+	local s = label:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
+	s.Parent = label
+	s.Scale = 1.25
+	TweenService:Create(s, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+end
+
+local last = {}
+local function refresh()
+	local size = player:GetAttribute("Size") or 0
+	local food = player:GetAttribute("Food") or 0
+	coinsValue.Text = Config.Short(player:GetAttribute("Coins") or 0)
+	incomeLabel.Text = "+" .. Config.Short(player:GetAttribute("Income") or 0) .. "/сек"
+	sizeValue.Text = "Размер " .. Config.Short(size)
+	foodValue.Text = Config.Short(food) .. " еды"
+	bannerText.Text = "🐲 " .. tostring(player:GetAttribute("MonsterName") or "...")
+	if last.size and size > last.size then
+		bump(sizeValue)
+	end
+	if last.food and food > last.food then
+		bump(foodValue)
+	end
+	last.size = size
+	last.food = food
+end
+for _, attr in { "MonsterName", "Coins", "Income", "Size", "Food", "SeedLevel" } do
+	player:GetAttributeChangedSignal(attr):Connect(refresh)
+end
+refresh()
+
+-- Уведомления сверху
+local toastHolder = Instance.new("Frame")
+toastHolder.BackgroundTransparency = 1
+toastHolder.AnchorPoint = Vector2.new(0.5, 0)
+toastHolder.Size = UDim2.fromOffset(560, 300)
+toastHolder.Position = UDim2.new(0.5, 0, 0, 72)
+toastHolder.Parent = gui
+local list = Instance.new("UIListLayout")
+list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+list.Padding = UDim.new(0, 8)
+list.Parent = toastHolder
+
+local function toast(text: string, color: Color3?)
+	local f = Instance.new("Frame")
+	f.Size = UDim2.fromOffset(520, 44)
+	f.BackgroundColor3 = Color3.fromRGB(35, 25, 60)
+	f.BackgroundTransparency = 0.1
+	f.Parent = toastHolder
+	corner(f, 22)
+	local st = stroke(f, color or Color3.fromRGB(255, 255, 255), 2)
+	local l = textLabel(f, text)
+	l.Size = UDim2.new(1, -30, 0.7, 0)
+	l.Position = UDim2.new(0, 15, 0.15, 0)
+	l.TextColor3 = color or Color3.new(1, 1, 1)
+	local sc = Instance.new("UIScale")
+	sc.Scale = 0.6
+	sc.Parent = f
+	TweenService:Create(sc, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	task.delay(3.5, function()
+		local info = TweenInfo.new(0.4)
+		TweenService:Create(f, info, { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(l, info, { TextTransparency = 1 }):Play()
+		TweenService:Create(st, info, { Transparency = 1 }):Play()
+		task.wait(0.45)
+		f:Destroy()
+	end)
+end
+
+remotes.Notify.OnClientEvent:Connect(toast)
+
+-- Окно вылупления яйца
+local overlay = Instance.new("Frame")
+overlay.Size = UDim2.fromScale(1, 1)
+overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+overlay.BackgroundTransparency = 0.45
+overlay.Visible = false
+overlay.ZIndex = 10
+overlay.Parent = gui
+
+local glow = Instance.new("Frame")
+glow.AnchorPoint = Vector2.new(0.5, 0.5)
+glow.Position = UDim2.fromScale(0.5, 0.42)
+glow.Size = UDim2.fromOffset(460, 460)
+glow.BackgroundColor3 = Color3.new(1, 1, 1)
+glow.ZIndex = 11
+glow.Parent = overlay
+corner(glow, 230)
+local glowGradient = Instance.new("UIGradient")
+glowGradient.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 1),
+	NumberSequenceKeypoint.new(0.5, 0.35),
+	NumberSequenceKeypoint.new(1, 1),
+})
+glowGradient.Parent = glow
+
+local eggIcon = textLabel(overlay, "🥚")
+eggIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+eggIcon.Position = UDim2.fromScale(0.5, 0.42)
+eggIcon.Size = UDim2.fromOffset(220, 220)
+eggIcon.ZIndex = 12
+
+local resultLabel = textLabel(overlay, "")
+resultLabel.AnchorPoint = Vector2.new(0.5, 0)
+resultLabel.Position = UDim2.new(0.5, 0, 0.42, 120)
+resultLabel.Size = UDim2.fromOffset(600, 110)
+resultLabel.ZIndex = 12
+
+RunService.RenderStepped:Connect(function(dt)
+	if overlay.Visible then
+		glowGradient.Rotation = (glowGradient.Rotation + dt * 90) % 360
+	end
+end)
+
+local hatching = false
+remotes.Hatch.OnClientEvent:Connect(function(info)
+	if hatching then
+		toast("Выпал: " .. info.result)
+		return
+	end
+	hatching = true
+	overlay.Visible = true
+	eggIcon.Text = "🥚"
+	eggIcon.Rotation = 0
+	resultLabel.Text = "Вылупляется..."
+	resultLabel.TextColor3 = Color3.new(1, 1, 1)
+	glow.BackgroundColor3 = Color3.new(1, 1, 1)
+
+	-- Яйцо трясётся всё сильнее
+	for i = 1, 12 do
+		eggIcon.Rotation = ((i % 2 == 0) and 1 or -1) * (6 + i * 1.5)
+		task.wait(0.09)
+	end
+	eggIcon.Rotation = 0
+	eggIcon.Text = "🐣"
+	local pop = Instance.new("UIScale")
+	pop.Scale = 0.3
+	pop.Parent = eggIcon
+	TweenService:Create(pop, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+
+	local color = Config.GetSpecies(info.speciesId).color
+	local mut = Config.GetMutation(info.mutationId)
+	local text = info.result .. "\nсила x" .. tostring(info.mult)
+	if mut then
+		text = "✨ " .. text .. " ✨"
+		color = Color3.fromRGB(255, 220, 80)
+	end
+	if info.kept then
+		text ..= "\n(твой монстр сильнее, он остался)"
+	end
+	glow.BackgroundColor3 = color
+	resultLabel.Text = text
+	resultLabel.TextColor3 = color
+
+	task.wait(3)
+	pop:Destroy()
+	overlay.Visible = false
+	hatching = false
+end)
+]]></string>
+          </Properties>
+        </Item>
+      </Item>
+    </Item>
+  </Item>
+</roblox>
