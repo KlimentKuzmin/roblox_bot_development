@@ -37,6 +37,13 @@ Config.Eggs = {
 		chances = { Fluffy = 40, Rocky = 45, Ghost = 14, Dragon = 1 } },
 	{ id = "Legend", name = "Легендарное яйцо", cost = 50000,  color = Color3.fromRGB(255, 200, 40),
 		chances = { Ghost = 55, Dragon = 40, Cosmo = 5 } },
+	-- Донатное яйцо: покупается за Робуксы (Developer Product).
+	-- robux — цена для надписи; настоящую цену ставят в панели Creator Dashboard.
+	-- productId — номер продукта из Creator Dashboard (пока 0: в Studio яйцо выдаётся бесплатно для проверки).
+	-- luck — во сколько раз чаще выпадают мутации.
+	{ id = "Donate", name = "Донатное яйцо",     robux = 99, productId = 0, luck = 10,
+		color = Color3.fromRGB(190, 80, 255),
+		chances = { Ghost = 30, Dragon = 50, Cosmo = 20 } },
 }
 
 -- Мутации: шанс "1 из N", множитель силы
@@ -60,6 +67,16 @@ Config.OfflineRate = 0.5
 Config.DailyCooldown = 20 * 60 * 60
 Config.DailyRewardPerSize = 20
 Config.DailyRewardMin = 200
+
+-- Арена: сила монстра, награды и отдых между боями
+Config.ArenaCooldown = 10 -- секунд между боями
+Config.ArenaRewardMin = 50 -- минимум монет за победу
+Config.ArenaBotRewardSeconds = 30 -- победа над ботом = доход за 30 секунд
+Config.ArenaPvpRewardSeconds = 60 -- победа над игроком = доход за 60 секунд
+
+function Config.Power(size: number, speciesId: string, mutationId: string?): number
+	return math.sqrt(size + 4) * math.sqrt(Config.TotalMult(speciesId, mutationId)) * 10
+end
 
 -- Внешний вид: во сколько раз увеличивается модель монстра
 function Config.VisualScale(size: number): number

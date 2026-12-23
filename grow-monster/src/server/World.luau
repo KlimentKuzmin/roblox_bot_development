@@ -342,6 +342,10 @@ function World.BuildGround()
 		if r < 48 then
 			return false
 		end
+		-- арена и дорожка к ней (см. Arena.luau: центр 0,0,76, радиус 20)
+		if (p - Vector3.new(0, 0, 76)).Magnitude < 32 or (math.abs(p.X) < 8 and p.Z > 0 and p.Z < 80) then
+			return false
+		end
 		for i = 1, World.PlotCount do
 			local a = (i - 1) / World.PlotCount * math.pi * 2
 			local c = Vector3.new(math.cos(a), 0, math.sin(a)) * World.PlotRadius
@@ -478,8 +482,9 @@ function World.BuildShop(map: Folder)
 		sparkle.Speed = NumberRange.new(1, 2)
 		sparkle.SpreadAngle = Vector2.new(180, 180)
 		sparkle.Parent = eggPart
-		billboard(eggPart, egg.name .. "\n💰 " .. Config.Short(egg.cost), 5.5, egg.color, 10, 3.2)
-		eggPrompts[egg.id] = prompt(eggPart, "Купить и вылупить", egg.name)
+		local priceText = egg.robux and ("R$ " .. egg.robux) or ("💰 " .. Config.Short(egg.cost))
+		billboard(eggPart, egg.name .. "\n" .. priceText, 5.5, egg.color, 10, 3.2)
+		eggPrompts[egg.id] = prompt(eggPart, egg.robux and "Купить за Робуксы" or "Купить и вылупить", egg.name)
 	end
 
 	-- Лавка семян

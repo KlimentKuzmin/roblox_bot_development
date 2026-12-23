@@ -5,11 +5,13 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DataStoreService = game:GetService("DataStoreService")
 local RunService = game:GetService("RunService")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 local World = require(script.Parent:WaitForChild("World"))
 local MonsterBuilder = require(script.Parent:WaitForChild("MonsterBuilder"))
 local Plants = require(script.Parent:WaitForChild("Plants"))
+local Arena = require(script.Parent:WaitForChild("Arena"))
 
 -- Сетевые события для интерфейса
 local remotes = Instance.new("Folder")
@@ -75,6 +77,8 @@ local function newProfile()
 		lastDaily = 0,
 		lastSeen = 0,
 		hatches = 0,
+		arenaWins = 0,
+		receipts = {}, -- номера уже выданных покупок за Робуксы (чтобы не выдать дважды)
 	}
 end
 
@@ -284,10 +288,54 @@ local function rollWeighted(chances: { [string]: number }): string
 	return first :: string
 end
 
-local function rollMutation(): string?
+local function rollMutation(luck: number?): string?
 	for _, m in Config.Mutations do
-		if math.random(1, m.oneIn) == 1 then
+		if math.random(1, math.max(1, math.floor(m.oneIn / (luck or 1)))) == 1 then
 			return m.id
+		end
+	end
+	return nil
+end
+
+-- Вылупить яйцо (монеты уже списаны или Робуксы уже оплачены)
+local function hatchEgg(player: Player, egg)
+	local data = profiles[player]
+	data.hatches += 1
+
+	local speciesId = rollWeighted(egg.chances)
+	local mutationId = rollMutation(egg.luck)
+	local newMult = Config.TotalMult(speciesId, mutationId)
+	local oldMult = Config.TotalMult(data.species, data.mutation)
+	local kept = newMult < oldMult
+
+	local result = Config.GetSpecies(speciesId).name
+	local mut = Config.GetMutation(mutationId)
+	if mut then
+		result = mut.name .. " " .. result
+	end
+
+	if not kept then
+		data.species = speciesId
+		data.mutation = mutationId
+		placeMonster(player)
+	end
+	hatchEvent:FireClient(player, {
+		result = result,
+		speciesId = speciesId,
+		mutationId = mutationId,
+		mult = newMult,
+		kept = kept,
+	})
+	if mut and mut.oneIn >= 100 then
+		notifyAll("🔥 " .. player.DisplayName .. " вылупил: " .. result .. " (1 из " .. mut.oneIn .. ")!", Color3.fromRGB(255, 220, 80))
+	end
+	syncStats(player)
+end
+
+local function donateEggByProduct(productId: number)
+	for _, egg in Config.Eggs do
+		if egg.robux and egg.productId == productId then
+			return egg
 		end
 	end
 	return nil
@@ -300,41 +348,23 @@ for eggId, pp in shop.eggPrompts do
 			return
 		end
 		local egg = Config.GetEgg(eggId)
+		if egg.robux then
+			if egg.productId and egg.productId > 0 then
+				MarketplaceService:PromptProductPurchase(player, egg.productId)
+			elseif RunService:IsStudio() then
+				notify(player, "Тест в Studio: донатное яйцо бесплатно (в игре будет за R$ " .. egg.robux .. ")")
+				hatchEgg(player, egg)
+			else
+				notify(player, "Донатное яйцо скоро появится в продаже! 🥚")
+			end
+			return
+		end
 		if data.coins < egg.cost then
 			notify(player, "Не хватает монет: нужно " .. Config.Short(egg.cost) .. " 💰")
 			return
 		end
 		data.coins -= egg.cost
-		data.hatches += 1
-
-		local speciesId = rollWeighted(egg.chances)
-		local mutationId = rollMutation()
-		local newMult = Config.TotalMult(speciesId, mutationId)
-		local oldMult = Config.TotalMult(data.species, data.mutation)
-		local kept = newMult < oldMult
-
-		local result = Config.GetSpecies(speciesId).name
-		local mut = Config.GetMutation(mutationId)
-		if mut then
-			result = mut.name .. " " .. result
-		end
-
-		if not kept then
-			data.species = speciesId
-			data.mutation = mutationId
-			placeMonster(player)
-		end
-		hatchEvent:FireClient(player, {
-			result = result,
-			speciesId = speciesId,
-			mutationId = mutationId,
-			mult = newMult,
-			kept = kept,
-		})
-		if mut and mut.oneIn >= 100 then
-			notifyAll("🔥 " .. player.DisplayName .. " вылупил: " .. result .. " (1 из " .. mut.oneIn .. ")!", Color3.fromRGB(255, 220, 80))
-		end
-		syncStats(player)
+		hatchEgg(player, egg)
 	end)
 end
 
@@ -374,6 +404,21 @@ shop.dailyPrompt.Triggered:Connect(function(player)
 	notify(player, "Подарок дня: +" .. Config.Short(reward) .. " 💰", Color3.fromRGB(255, 220, 80))
 	syncStats(player)
 end)
+
+-- Арена -------------------------------------------------------------
+
+local function popAll(position: Vector3, text: string, color: Color3?)
+	popEvent:FireAllClients(position, text, color)
+end
+
+Arena.Init(map, {
+	profiles = profiles,
+	notify = notify,
+	notifyAll = notifyAll,
+	syncStats = syncStats,
+	pop = popAll,
+	monsterTitle = monsterTitle,
+})
 
 -- Игроки ------------------------------------------------------------
 
@@ -418,6 +463,28 @@ local function saveData(player: Player)
 	if not success then
 		warn("Не удалось сохранить " .. player.Name .. ": " .. tostring(e))
 	end
+end
+
+-- Покупки за Робуксы. Roblox вызывает это после оплаты (и повторяет, пока не вернём PurchaseGranted).
+MarketplaceService.ProcessReceipt = function(info)
+	local player = Players:GetPlayerByUserId(info.PlayerId)
+	local data = player and profiles[player]
+	if not player or not data then
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	if data.receipts[info.PurchaseId] then
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+	local egg = donateEggByProduct(info.ProductId)
+	if not egg then
+		warn("Неизвестный продукт " .. tostring(info.ProductId))
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	data.receipts[info.PurchaseId] = os.time()
+	hatchEgg(player, egg)
+	notify(player, "Спасибо за покупку! 💜", Color3.fromRGB(200, 140, 255))
+	saveData(player)
+	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
 local function teleportHome(player: Player)
