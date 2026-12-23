@@ -29,6 +29,36 @@ goHomeEvent.Parent = remotes
 local popEvent = Instance.new("RemoteEvent")
 popEvent.Name = "Pop"
 popEvent.Parent = remotes
+local fixHeadEvent = Instance.new("RemoteEvent")
+fixHeadEvent.Name = "FixHead"
+fixHeadEvent.Parent = remotes
+
+-- Если голова аватара не загрузилась (бывает в Studio), ставим классическую голову.
+-- Срабатывает не больше одного раза на каждого персонажа.
+fixHeadEvent.OnServerEvent:Connect(function(player)
+	local char = player.Character
+	if not char or char:GetAttribute("HeadFixed") then
+		return
+	end
+	char:SetAttribute("HeadFixed", true)
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return
+	end
+	local ok, err = pcall(function()
+		local desc = humanoid:GetAppliedDescription()
+		desc.Head = 0
+		desc.Face = 0
+		humanoid:ApplyDescription(desc)
+	end)
+	local head = char:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then
+		head.Transparency = 0
+	end
+	if not ok then
+		warn("[HeadFix] Не удалось заменить голову: " .. tostring(err))
+	end
+end)
 
 -- Сохранение
 local store = nil

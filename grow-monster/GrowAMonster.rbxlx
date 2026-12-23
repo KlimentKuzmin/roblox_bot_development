@@ -652,6 +652,36 @@ goHomeEvent.Parent = remotes
 local popEvent = Instance.new("RemoteEvent")
 popEvent.Name = "Pop"
 popEvent.Parent = remotes
+local fixHeadEvent = Instance.new("RemoteEvent")
+fixHeadEvent.Name = "FixHead"
+fixHeadEvent.Parent = remotes
+
+-- Если голова аватара не загрузилась (бывает в Studio), ставим классическую голову.
+-- Срабатывает не больше одного раза на каждого персонажа.
+fixHeadEvent.OnServerEvent:Connect(function(player)
+	local char = player.Character
+	if not char or char:GetAttribute("HeadFixed") then
+		return
+	end
+	char:SetAttribute("HeadFixed", true)
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return
+	end
+	local ok, err = pcall(function()
+		local desc = humanoid:GetAppliedDescription()
+		desc.Head = 0
+		desc.Face = 0
+		humanoid:ApplyDescription(desc)
+	end)
+	local head = char:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then
+		head.Transparency = 0
+	end
+	if not ok then
+		warn("[HeadFix] Не удалось заменить голову: " .. tostring(err))
+	end
+end)
 
 -- Сохранение
 local store = nil
@@ -2442,6 +2472,63 @@ end)
           </Properties>
         </Item>
         <Item class="LocalScript" referent="15">
+          <Properties>
+            <string name="Name">HeadFix</string>
+            <string name="Source"><![CDATA[-- Иногда в Roblox Studio голова аватара не загружается
+-- (модель головы не скачалась), и персонаж ходит без головы.
+-- Этот скрипт проверяет голову и, если она пропала, просит сервер
+-- поставить обычную классическую голову.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ContentProvider = game:GetService("ContentProvider")
+
+local player = Players.LocalPlayer
+local remotes = ReplicatedStorage:WaitForChild("Remotes")
+
+local function headIsBroken(head: BasePart): boolean
+	if head.Transparency >= 0.99 then
+		return true
+	end
+	if head:IsA("MeshPart") then
+		if head.MeshId == "" then
+			return true
+		end
+		local failed = false
+		ContentProvider:PreloadAsync({ head }, function(_, status)
+			if status == Enum.AssetFetchStatus.Failure then
+				failed = true
+			end
+		end)
+		return failed
+	end
+	return false
+end
+
+local function check(char: Model)
+	local head = char:WaitForChild("Head", 10)
+	if not head or not head:IsA("BasePart") then
+		return
+	end
+	if not player:HasAppearanceLoaded() then
+		player.CharacterAppearanceLoaded:Wait()
+	end
+	task.wait(1)
+	head = char:FindFirstChild("Head")
+	if head and head:IsA("BasePart") and headIsBroken(head) then
+		warn("[HeadFix] Голова аватара не загрузилась, ставлю классическую голову")
+		remotes.FixHead:FireServer()
+	end
+end
+
+player.CharacterAdded:Connect(check)
+if player.Character then
+	task.spawn(check, player.Character)
+end
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="LocalScript" referent="16">
           <Properties>
             <string name="Name">UI</string>
             <string name="Source"><![CDATA[-- Интерфейс игрока: монеты, еда, монстр, уведомления и окно вылупления.
